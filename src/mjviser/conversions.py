@@ -102,6 +102,32 @@ def _apply_flat_color(mesh: trimesh.Trimesh, rgba_uint8: np.ndarray) -> None:
   )
 
 
+def is_translucent_geom(mj_model: mujoco.MjModel, geom_idx: int) -> bool:
+  """Return True if the geom's flat color (material over geom rgba) has alpha < 1."""
+  return int(_resolve_flat_rgba(mj_model, geom_idx)[3]) < 255
+
+
+def apply_vertex_color_blending(mesh: trimesh.Trimesh) -> None:
+  """Make a vertex-colored mesh blend when any of its vertex colors is translucent.
+
+  A GLB with vertex colors but no material renders with the default opaque glTF
+  material, which ignores the alpha channel. Translucent meshes instead get a
+  default material with ``alphaMode="BLEND"`` and keep their colors as a vertex
+  attribute, so the export still writes them to ``COLOR_0``. Opaque meshes and
+  textured meshes are left unchanged.
+  """
+  if not isinstance(mesh.visual, trimesh.visual.ColorVisuals):
+    return
+  colors = np.asarray(mesh.visual.vertex_colors)
+  if len(colors) == 0 or colors[:, 3].min() == 255:
+    return
+  visual = trimesh.visual.TextureVisuals(
+    material=trimesh.visual.material.PBRMaterial(alphaMode="BLEND")
+  )
+  visual.vertex_attributes["color"] = colors
+  mesh.visual = visual
+
+
 def _cubemap_vertex_colors(
   mj_model: mujoco.MjModel,
   matid: int,
@@ -519,13 +545,15 @@ def group_geoms_by_visual_compat(
 ) -> list[list[int]]:
   """Partition geom IDs into groups that can be safely merged.
 
-  Geoms sharing the same texture ID are grouped together. All
-  untextured geoms form a single group.
+  Geoms sharing the same texture ID are grouped together. Untextured
+  geoms form one group for opaque geoms and one for translucent geoms,
+  so that a blending material never applies to opaque geometry.
   """
-  groups: dict[int, list[int]] = {}
+  groups: dict[tuple[int, bool], list[int]] = {}
   for gid in geom_ids:
     tex_id = get_geom_texture_id(mj_model, gid)
-    groups.setdefault(tex_id, []).append(gid)
+    translucent = tex_id < 0 and is_translucent_geom(mj_model, gid)
+    groups.setdefault((tex_id, translucent), []).append(gid)
   return list(groups.values())
 
 
@@ -579,7 +607,11 @@ def _merge_meshes(
 
 
 def merge_geoms(mj_model: mujoco.MjModel, geom_ids: list[int]) -> trimesh.Trimesh:
-  """Merge multiple geoms into a single trimesh in local body space."""
+  """Merge multiple geoms into a single trimesh in local body space.
+
+  Flat-colored geoms with alpha below 1 get a blending material (see
+  `apply_vertex_color_blending`), so translucent geoms render translucent.
+  """
   meshes = []
   for geom_id in geom_ids:
     # int() cast: geom_type is a numpy scalar, and `np_scalar in (enum, ...)`
@@ -592,11 +624,13 @@ def merge_geoms(mj_model: mujoco.MjModel, geom_ids: list[int]) -> trimesh.Trimes
     else:
       meshes.append(create_primitive_mesh(mj_model, geom_id))
 
-  return _merge_meshes(
+  mesh = _merge_meshes(
     meshes,
     [mj_model.geom_pos[gid] for gid in geom_ids],
     [mj_model.geom_quat[gid] for gid in geom_ids],
   )
+  apply_vertex_color_blending(mesh)
+  return mesh
 
 
 def _hull_trimesh_for_mesh_id(

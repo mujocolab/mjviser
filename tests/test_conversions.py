@@ -1,3 +1,7 @@
+import io
+import json
+import struct
+
 import mujoco
 import numpy as np
 import pytest
@@ -23,6 +27,7 @@ from mjviser.conversions import (
   get_geom_texture_id,
   group_geoms_by_visual_compat,
   is_fixed_body,
+  is_translucent_geom,
   merge_geoms,
   merge_geoms_hull,
   merge_sites,
@@ -345,6 +350,80 @@ def test_group_geoms_by_visual_compat_splits_textured_hfield():
   model = mujoco.MjModel.from_xml_string(xml)
   groups = group_geoms_by_visual_compat(model, [0, 1])
   assert groups == [[0], [1]]
+
+
+# Translucent flat colors
+
+_TRANSLUCENT_XML = """
+<mujoco>
+  <asset>
+    <material name="glass" rgba="0 0 1 0.5"/>
+    <material name="solid" rgba="0 1 0 1"/>
+  </asset>
+  <worldbody>
+    <body name="link">
+      <geom name="opaque" type="box" size="0.1 0.1 0.1" rgba="1 0 0 1"/>
+      <geom name="clear" type="sphere" size="0.05" rgba="1 0 0 0.3"/>
+      <geom name="glass" type="sphere" size="0.05" material="glass"/>
+      <geom name="solid" type="sphere" size="0.05" material="solid"
+            rgba="1 1 1 0.3"/>
+    </body>
+  </worldbody>
+</mujoco>
+"""
+
+
+def _glb_json(mesh: trimesh.Trimesh) -> dict:
+  """Return the JSON chunk of the GLB that viser sends for a mesh."""
+  with io.BytesIO() as buffer:
+    mesh.export(buffer, file_type="glb")
+    data = buffer.getvalue()
+  (length,) = struct.unpack("<I", data[12:16])
+  return json.loads(data[20 : 20 + length])
+
+
+def test_is_translucent_geom_material_wins():
+  model = mujoco.MjModel.from_xml_string(_TRANSLUCENT_XML)
+  # Material rgba overrides geom rgba, as in MuJoCo.
+  assert [is_translucent_geom(model, g) for g in range(4)] == [
+    False,
+    True,
+    True,
+    False,
+  ]
+
+
+def test_translucent_geom_merges_with_blending():
+  model = mujoco.MjModel.from_xml_string(_TRANSLUCENT_XML)
+  mesh = merge_geoms(model, [1])
+  gltf = _glb_json(mesh)
+  primitive = gltf["meshes"][0]["primitives"][0]
+  assert "COLOR_0" in primitive["attributes"]
+  assert gltf["materials"][primitive["material"]]["alphaMode"] == "BLEND"
+  colors = np.asarray(_texture_visual(mesh).vertex_attributes["color"])
+  assert np.all(colors == [255, 0, 0, 76])
+
+
+def test_translucent_material_merges_with_blending():
+  model = mujoco.MjModel.from_xml_string(_TRANSLUCENT_XML)
+  mesh = merge_geoms(model, [2])
+  gltf = _glb_json(mesh)
+  assert gltf["materials"][0]["alphaMode"] == "BLEND"
+  colors = np.asarray(_texture_visual(mesh).vertex_attributes["color"])
+  assert np.all(colors[:, 3] == 127)
+
+
+def test_opaque_geoms_merge_without_material():
+  model = mujoco.MjModel.from_xml_string(_TRANSLUCENT_XML)
+  mesh = merge_geoms(model, [0, 3])
+  assert isinstance(mesh.visual, trimesh.visual.ColorVisuals)
+  assert "materials" not in _glb_json(mesh)
+
+
+def test_group_geoms_by_visual_compat_splits_translucent():
+  model = mujoco.MjModel.from_xml_string(_TRANSLUCENT_XML)
+  groups = group_geoms_by_visual_compat(model, [0, 1, 2, 3])
+  assert groups == [[0, 3], [1, 2]]
 
 
 def test_merge_geoms_hull(cubemap_model):
