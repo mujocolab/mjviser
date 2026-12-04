@@ -17,6 +17,7 @@ import viser.transforms as vtf
 from mujoco import mj_id2name, mjtGeom, mjtObj
 
 from .conversions import (
+  apply_vertex_color_blending,
   get_body_name,
   group_geoms_by_visual_compat,
   is_fixed_body,
@@ -133,6 +134,9 @@ def _vertex_colors(mesh: trimesh.Trimesh) -> np.ndarray:
   """Per-vertex RGBA of a mesh, sampled from its texture if it has one."""
   visual = mesh.visual
   if isinstance(visual, trimesh.visual.TextureVisuals):
+    # Translucent flat-colored meshes keep their colors as a vertex attribute.
+    if visual.uv is None and "color" in visual.vertex_attributes:
+      return np.asarray(visual.vertex_attributes["color"])
     visual = visual.to_color()
   assert isinstance(visual, trimesh.visual.ColorVisuals)
   return np.asarray(visual.vertex_colors)
@@ -1233,6 +1237,7 @@ class ViserMujocoScene:
     mesh.visual = trimesh.visual.ColorVisuals(
       mesh, vertex_colors=colors.astype(np.uint8)
     )
+    apply_vertex_color_blending(mesh)
     self._highlight = self.server.scene.add_mesh_trimesh("/selection", mesh)
     # The copy stands in for the body, so it must be draggable too.
     if self.perturbation is not None:

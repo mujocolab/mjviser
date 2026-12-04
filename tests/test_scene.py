@@ -1,3 +1,6 @@
+import json
+import struct
+
 import mujoco
 import numpy as np
 import viser
@@ -69,6 +72,30 @@ _AUTO_CONNECT_XML = """
 </mujoco>
 """
 
+_TRANSLUCENT_LINK_XML = """
+<mujoco>
+  <asset>
+    <material name="grey" rgba="0.5 0.5 0.5 1"/>
+  </asset>
+  <worldbody>
+    <geom name="post" type="cylinder" size="0.02 0.2" pos="0 0 0.2"/>
+    <body name="link" pos="0 0 1">
+      <joint type="free"/>
+      <geom name="box" type="box" size="0.1 0.1 0.1" material="grey"/>
+      <geom name="sphere" type="sphere" size="0.05" pos="0.2 0 0"
+            rgba="1 0 0 0.4"/>
+    </body>
+  </worldbody>
+</mujoco>
+"""
+
+
+def _glb_json(glb_data: bytes) -> dict:
+  """Return the JSON chunk of a GLB payload."""
+  (length,) = struct.unpack("<I", glb_data[12:16])
+  return json.loads(glb_data[20 : 20 + length])
+
+
 # Construction--------------------------------------------------------
 
 
@@ -138,6 +165,66 @@ def test_rebuild_visual_handles_recreates_baked_mesh_handles(scene, simple_model
   assert new_handles
   old_handle_ids = {id(handle) for handle in old_handles}
   assert all(id(handle) not in old_handle_ids for handle in new_handles)
+
+
+def test_translucent_geoms_render_translucent():
+  # The recipe from mujocolab/mjviser#44: copy the material color onto the
+  # geom, drop the material and lower the alpha before building the scene.
+  model = mujoco.MjModel.from_xml_string(_TRANSLUCENT_LINK_XML)
+  for g in range(model.ngeom):
+    m = model.geom_matid[g]
+    if m >= 0:
+      model.geom_rgba[g] = model.mat_rgba[m]
+      model.geom_matid[g] = -1
+    model.geom_rgba[g, 3] = 0.3
+
+  server = viser.ViserServer(port=0)
+  try:
+    scene = ViserMujocoScene(server, model, num_envs=1)
+    assert len(scene._mesh_groups) == 1
+    gltf = _glb_json(scene._mesh_groups[0].handle.glb_data)
+    assert [mat["alphaMode"] for mat in gltf["materials"]] == ["BLEND"]
+    (fixed_handle,) = scene._fixed_geom_handles.values()
+    gltf = _glb_json(fixed_handle.glb_data)
+    assert [mat["alphaMode"] for mat in gltf["materials"]] == ["BLEND"]
+  finally:
+    server.stop()
+
+
+def test_opaque_and_translucent_geoms_get_separate_handles():
+  model = mujoco.MjModel.from_xml_string(_TRANSLUCENT_LINK_XML)
+  server = viser.ViserServer(port=0)
+  try:
+    scene = ViserMujocoScene(server, model, num_envs=1)
+    alpha_modes = sorted(
+      tuple(
+        mat["alphaMode"] for mat in _glb_json(g.handle.glb_data).get("materials", [])
+      )
+      for g in scene._mesh_groups
+    )
+    # The opaque box keeps glTF's default material; only the sphere blends.
+    assert alpha_modes == [(), ("BLEND",)]
+  finally:
+    server.stop()
+
+
+def test_highlight_of_translucent_body_stays_translucent():
+  model = mujoco.MjModel.from_xml_string(_TRANSLUCENT_LINK_XML)
+  model.geom_rgba[:, 3] = 0.4
+  model.geom_matid[:] = -1
+  server = viser.ViserServer(port=0)
+  try:
+    scene = ViserMujocoScene(server, model, num_envs=1)
+    pert = scene.enable_perturbation()
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    pert.pert.select = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "link")
+    scene.update_from_mjdata(data)
+    assert scene._highlight is not None
+    gltf = _glb_json(scene._highlight.glb_data)
+    assert [mat["alphaMode"] for mat in gltf["materials"]] == ["BLEND"]
+  finally:
+    server.stop()
 
 
 # Batched transform---------------------------------------------------
