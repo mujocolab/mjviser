@@ -164,6 +164,11 @@ class ViserMujocoScene:
     self.mj_model = mj_model
     self.mj_data = mujoco.MjData(mj_model)
     self.num_envs = num_envs
+    # Map mocap indices back to the corresponding rows in the body arrays.
+    mocap_body_ids = np.flatnonzero(mj_model.body_mocapid >= 0)
+    self._mocap_body_ids = mocap_body_ids[
+      np.argsort(mj_model.body_mocapid[mocap_body_ids])
+    ]
 
     # mjvScene infrastructure for decor visualization.
     self._mjv_scene = mujoco.MjvScene(mj_model, maxgeom=max(2000, mj_model.ngeom * 2))
@@ -1010,9 +1015,9 @@ class ViserMujocoScene:
         body_xmat: Body rotation matrices, shape
             ``(num_envs, nbody, 3, 3)``.
         mocap_pos: Mocap body positions, shape
-            ``(num_envs, nmocap, 3)``.
+            ``(num_envs, nmocap, 3)``. If None, uses the mocap bodies in body_xpos.
         mocap_quat: Mocap body quaternions (wxyz), shape
-            ``(num_envs, nmocap, 4)``.
+            ``(num_envs, nmocap, 4)``. If None, uses the mocap bodies in body_xmat.
         env_idx: Environment index to visualize. If None, uses
             ``self.env_idx``.
         qpos: Joint positions. Required for contact and tendon
@@ -1025,11 +1030,12 @@ class ViserMujocoScene:
       env_idx = self.env_idx
 
     if mocap_pos is None:
-      nworld = body_xpos.shape[0]
-      mocap_pos = np.zeros((nworld, max(self.mj_model.nmocap, 0), 3))
+      mocap_pos = body_xpos[:, self._mocap_body_ids]
     if mocap_quat is None:
-      nworld = body_xpos.shape[0]
-      mocap_quat = np.zeros((nworld, max(self.mj_model.nmocap, 0), 4))
+      if self.mj_model.nmocap:
+        mocap_quat = vtf.SO3.from_matrix(body_xmat[:, self._mocap_body_ids]).wxyz
+      else:
+        mocap_quat = np.empty((body_xmat.shape[0], 0, 4))
 
     scene_offset = np.zeros(3)
     if self.camera_tracking_enabled and self._tracked_body_id is not None:
