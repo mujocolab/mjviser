@@ -417,3 +417,56 @@ def test_autoconnect_capsules_match_mujoco_connector_sizes():
     server.stop()
   except RuntimeError:
     pass
+
+
+def test_array_update_without_mocap_arrays_uses_batched_body_poses():
+  model = mujoco.MjModel.from_xml_string("""
+    <mujoco>
+      <worldbody>
+        <body name="static"><geom type="sphere" size="0.05"/></body>
+        <body name="target1" mocap="true"><geom type="box" size=".1 .1 .1"/></body>
+        <body name="target2" mocap="true"><geom type="box" size=".1 .1 .1"/></body>
+      </worldbody>
+    </mujoco>
+  """)
+  server = viser.ViserServer(port=0)
+  try:
+    scene = ViserMujocoScene(server, model, num_envs=2)
+    pos = np.array([[[1, 2, 3], [4, 5, 6]], [[7, 8, 9], [10, 11, 12]]])
+    # Exact 180-degree rotations are unambiguous when comparing matrices.
+    quat = np.array([[[0, 1, 0, 0], [0, 0, 1, 0]], [[0, 0, 0, 1], [1, 0, 0, 0]]])
+    body_positions, body_matrices = [], []
+    for env in range(2):
+      data = mujoco.MjData(model)
+      data.mocap_pos[:] = pos[env]
+      data.mocap_quat[:] = quat[env]
+      mujoco.mj_forward(model, data)
+      body_positions.append(data.xpos.copy())
+      body_matrices.append(data.xmat.reshape(-1, 3, 3).copy())
+
+    body_positions = np.stack(body_positions)
+    body_matrices = np.stack(body_matrices)
+    (group,) = [g for g in scene._mesh_groups if g.mocap_ids is not None]
+    mocap_ids = model.body_mocapid[group.body_ids]
+
+    def check(expected_positions, expected_quaternions):
+      np.testing.assert_allclose(
+        group.handle.batched_positions, expected_positions[:, mocap_ids].reshape(-1, 3)
+      )
+      # q and -q denote the same orientation.
+      actual = group.handle.batched_wxyzs
+      expected = expected_quaternions[:, mocap_ids].reshape(-1, 4)
+      np.testing.assert_allclose(np.abs(np.sum(actual * expected, axis=-1)), 1)
+
+    scene.update_from_arrays(body_positions, body_matrices)
+    check(pos, quat)
+
+    override_pos = pos + 20
+    scene.update_from_arrays(body_positions, body_matrices, mocap_pos=override_pos)
+    check(override_pos, quat)
+
+    override_quat = np.tile([1, 0, 0, 0], (2, 2, 1))
+    scene.update_from_arrays(body_positions, body_matrices, mocap_quat=override_quat)
+    check(pos, override_quat)
+  finally:
+    server.stop()
