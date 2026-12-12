@@ -44,7 +44,7 @@ def test_multiple_matches_picks_first_by_default(
 ) -> None:
   monkeypatch.setattr("builtins.input", lambda _: "")
   result = _resolve_path("humanoid")
-  assert result.name.startswith("humanoid")
+  assert result == model_tree / "a" / "humanoid" / "humanoid.xml"
 
 
 def test_multiple_matches_user_selects(
@@ -52,7 +52,20 @@ def test_multiple_matches_user_selects(
 ) -> None:
   monkeypatch.setattr("builtins.input", lambda _: "2")
   result = _resolve_path("humanoid")
-  assert result.suffix == ".xml"
+  assert result == model_tree / "b" / "humanoid_100.xml"
+
+
+@pytest.mark.parametrize("choice", ["0", "-1", "3"])
+def test_multiple_matches_rejects_out_of_range_selection(
+  choice: str,
+  model_tree: Path,
+  monkeypatch: pytest.MonkeyPatch,
+  capsys: pytest.CaptureFixture[str],
+) -> None:
+  monkeypatch.setattr("builtins.input", lambda _: choice)
+  with pytest.raises(SystemExit, match="1"):
+    _resolve_path("humanoid")
+  assert "Select a number between 1 and 2." in capsys.readouterr().err
 
 
 def test_no_matches(model_tree: Path) -> None:
