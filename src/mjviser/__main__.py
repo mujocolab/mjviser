@@ -19,9 +19,13 @@ def _pick(prompt: str, options: list[str]) -> int:
     print(f"  [{i}] {opt}")
   try:
     choice = input(f"{prompt} [1]: ").strip()
-    return int(choice) - 1 if choice else 0
-  except (ValueError, IndexError, KeyboardInterrupt):
+    index = int(choice) - 1 if choice else 0
+  except (ValueError, KeyboardInterrupt):
     sys.exit(1)
+  if not 0 <= index < len(options):
+    print(f"Select a number between 1 and {len(options)}.", file=sys.stderr)
+    sys.exit(1)
+  return index
 
 
 def _resolve_from_robot_descriptions(name: str) -> Path | None:
