@@ -1,5 +1,6 @@
 import mujoco
 import numpy as np
+import pytest
 import viser
 
 from mjviser import ViserMujocoScene
@@ -417,3 +418,40 @@ def test_autoconnect_capsules_match_mujoco_connector_sizes():
     server.stop()
   except RuntimeError:
     pass
+
+
+@pytest.mark.parametrize("marker", ["site", "plane"])
+def test_nested_fixed_markers_use_world_poses(marker):
+  model = mujoco.MjModel.from_xml_string("""
+  <mujoco>
+    <worldbody>
+      <body name="parent" pos="1 2 3" euler="90 0 0">
+        <body name="child" pos="0 1 0">
+          <site name="marker" type="box" size=".01 .02 .03" pos=".2 0 0"/>
+          <geom name="plane" type="plane" size="1 1 .1" pos="0 0 .5"
+                euler="0 45 0"/>
+        </body>
+      </body>
+    </worldbody>
+  </mujoco>
+  """)
+  server = viser.ViserServer(port=0)
+  try:
+    scene = ViserMujocoScene(server, model, num_envs=1)
+    if marker == "site":
+      # The site's own local transform is already baked into its mesh.
+      child_id = model.body("child").id
+      handle = scene._fixed_site_handles[(child_id, 0)]
+      position = scene.mj_data.xpos[child_id]
+      matrix = scene.mj_data.xmat[child_id]
+    else:
+      plane_id = model.geom("plane").id
+      handle = server.scene._handle_from_node_name["/fixed_bodies/child/plane"]
+      position = scene.mj_data.geom_xpos[plane_id]
+      matrix = scene.mj_data.geom_xmat[plane_id]
+    np.testing.assert_allclose(handle.position, position, atol=1e-6)
+    rotation = np.empty(9)
+    mujoco.mju_quat2Mat(rotation, np.asarray(handle.wxyz, dtype=np.float64))
+    np.testing.assert_allclose(rotation, matrix, atol=1e-6)
+  finally:
+    server.stop()

@@ -1332,14 +1332,16 @@ class ViserMujocoScene:
       if self.mj_model.geom_type[i] == mjtGeom.mjGEOM_PLANE:
         body_name = get_body_name(self.mj_model, body_id)
         geom_name = mj_id2name(self.mj_model, mjtObj.mjOBJ_GEOM, i)
+        wxyz = np.empty(4)
+        mujoco.mju_mat2Quat(wxyz, self.mj_data.geom_xmat[i])
         self.server.scene.add_grid(
           f"/fixed_bodies/{body_name}/{geom_name}",
           infinite_grid=True,
           fade_distance=50.0,
           shadow_opacity=0.2,
           plane_opacity=0.4,
-          position=self.mj_model.geom_pos[i],
-          wxyz=self.mj_model.geom_quat[i],
+          position=self.mj_data.geom_xpos[i],
+          wxyz=wxyz,
         )
         continue
       # Skip fully transparent geoms.
@@ -1462,8 +1464,8 @@ class ViserMujocoScene:
         mesh,
         cast_shadow=False,
         receive_shadow=0.2,
-        position=self.mj_model.body(body_id).pos,
-        wxyz=self.mj_model.body(body_id).quat,
+        position=self.mj_data.xpos[body_id],
+        wxyz=self.mj_data.xquat[body_id],
         visible=visible,
       )
       self._fixed_site_handles[(body_id, group_id)] = handle
