@@ -545,7 +545,7 @@ def _can_merge_vertices(mesh: trimesh.Trimesh) -> bool:
   if not isinstance(mesh.visual, trimesh.visual.ColorVisuals):
     return True
   vc = mesh.visual.vertex_colors
-  if vc is None or len(set(map(tuple, vc))) <= 1:
+  if vc is None or np.all(vc == vc[:1]):
     return True
   # Check whether co-located vertices carry conflicting colors.
   rounded = np.round(mesh.vertices, decimals=6)

@@ -8,6 +8,7 @@ from mujoco import mjtGeom
 from PIL import Image
 
 from mjviser.conversions import (
+  _can_merge_vertices,
   _create_heightfield_mesh,
   _create_shape_mesh,
   _cubemap_vertex_colors,
@@ -287,6 +288,17 @@ def test_get_geom_texture_id_cube_map_box():
 
 
 # Mesh merging
+
+
+def test_merge_vertices_respects_alpha_at_shared_positions():
+  mesh = trimesh.creation.box()
+  mesh.unmerge_vertices()
+  colors = np.tile([20, 40, 60, 255], (len(mesh.vertices), 1))
+  mesh.visual.vertex_colors = colors
+  assert _can_merge_vertices(mesh)
+  colors[0, 3] = 128
+  mesh.visual.vertex_colors = colors
+  assert not _can_merge_vertices(mesh)
 
 
 def test_merge_meshes_single():
