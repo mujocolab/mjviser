@@ -129,3 +129,27 @@ def test_selected_body_is_swapped_for_highlight(humanoid_model):
   assert scene._highlight is None
   assert np.asarray(group.handle.batched_scales).min() == 1
   server.stop()
+
+
+@pytest.mark.parametrize("paused", [False, True])
+def test_rebuilding_scene_clears_active_perturbation_force(paused):
+  model = mujoco.MjModel.from_xml_string(_BOX_XML)
+  data = mujoco.MjData(model)
+  mujoco.mj_forward(model, data)
+  server = viser.ViserServer(port=0)
+  try:
+    scene = ViserMujocoScene(server, model, num_envs=1)
+    pert = scene.enable_perturbation()
+    _drag(pert, "cmd/ctrl", "start")
+    _drag(pert, "cmd/ctrl", "update", (0.6, 0.5))
+    pert.step(data, paused=False)
+    assert data.xfrc_applied[1, 0] > 0
+
+    scene.rebuild_visual_handles()
+    assert not pert.pert.active
+    assert pert.pert.select == 0
+
+    pert.step(data, paused=paused)
+    np.testing.assert_array_equal(data.xfrc_applied[1], 0)
+  finally:
+    server.stop()

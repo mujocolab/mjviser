@@ -123,7 +123,8 @@ class Perturbation:
       self._pending.clear()
     self.pert.active = 0
     self.pert.select = 0
-    self._forced_body = 0
+    # Keep the last forced body until step() can clear its force on the MjData
+    # owned by the simulation thread.
     self._show_label(0)
 
   def step(self, data: mujoco.MjData, paused: bool) -> bool:
