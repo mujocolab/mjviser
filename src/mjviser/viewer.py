@@ -475,8 +475,11 @@ class Viewer:
         )
         self._joint_sliders.append((slider, qpos_adr))
 
-        def _on_update(_, _adr=qpos_adr, _sl=slider) -> None:
-          self._set_joint_qpos(_adr, _sl.value)
+        def _on_update(event, _adr=qpos_adr, _sl=slider) -> None:
+          # Viser also dispatches callbacks for server-side value assignments.
+          # Slider synchronization must not write rounded/clipped values back.
+          if event.client_id is not None:
+            self._set_joint_qpos(_adr, _sl.value)
 
         slider.on_update(_on_update)
 
@@ -518,9 +521,10 @@ class Viewer:
 
         self._actuator_sliders.append((slider, act_id))
 
-        def _on_update(_, _id=act_id, _sl=slider) -> None:
-          with self._lock:
-            self.data.ctrl[_id] = _sl.value
+        def _on_update(event, _id=act_id, _sl=slider) -> None:
+          if event.client_id is not None:
+            with self._lock:
+              self.data.ctrl[_id] = _sl.value
 
         slider.on_update(_on_update)
 
