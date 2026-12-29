@@ -347,6 +347,67 @@ def test_group_geoms_by_visual_compat_splits_textured_hfield():
   assert groups == [[0], [1]]
 
 
+def test_group_geoms_by_visual_compat_preserves_normalmap(textured_model):
+  # Both geoms share the albedo texture, but only geom 0 has a normal map.
+  # Packing different materials onto one texture atlas drops the normal map.
+  groups = group_geoms_by_visual_compat(textured_model, [0, 1])
+  materials = [_pbr_material(merge_geoms(textured_model, ids)) for ids in groups]
+  assert [mat.normalTexture is not None for mat in materials] == [True, False]
+
+
+def test_group_geoms_by_visual_compat_preserves_blend_mode(textured_model):
+  # These geoms share a material, but geom 2 requests alpha blending.
+  # Trimesh's atlas packing discards the differing alpha modes.
+  groups = group_geoms_by_visual_compat(textured_model, [1, 2])
+  materials = [_pbr_material(merge_geoms(textured_model, ids)) for ids in groups]
+  assert [mat.alphaMode for mat in materials] == ["OPAQUE", "BLEND"]
+
+
+@pytest.mark.parametrize(
+  "with_normalmap, alpha", [(False, 1.0), (True, 1.0), (True, 0.5)]
+)
+def test_group_geoms_by_visual_compat_merges_matching_materials(
+  textured_model, with_normalmap, alpha
+):
+  # Same texture, material, and blend mode still use one merged mesh.
+  mat_geom = 0 if with_normalmap else 1
+  textured_model.geom_matid[1:3] = textured_model.geom_matid[mat_geom]
+  textured_model.geom_rgba[1:3, 3] = alpha
+  groups = group_geoms_by_visual_compat(textured_model, [1, 2])
+  assert groups == [[1, 2]]
+  material = _pbr_material(merge_geoms(textured_model, groups[0]))
+  assert (material.normalTexture is not None) == with_normalmap
+  assert material.alphaMode == ("BLEND" if alpha < 0.99 else "OPAQUE")
+
+
+def test_group_geoms_by_visual_compat_splits_texture_mapping_paths():
+  # These two types use different conversion paths, even with one material:
+  # the mesh uses the normal-map layer but the heightfield does not.
+  model = mujoco.MjModel.from_xml_string("""
+    <mujoco>
+      <asset>
+        <hfield name="hf" nrow="2" ncol="2" size="1 1 .1 .1"/>
+        <texture name="tex" type="2d" builtin="checker" width="8" height="8"/>
+        <texture name="normal" type="2d" builtin="flat" width="8" height="8"
+                 rgb1=".5 .5 1"/>
+        <material name="mat">
+          <layer texture="tex" role="rgb"/>
+          <layer texture="normal" role="normal"/>
+        </material>
+        <mesh name="tetra" vertex="0 0 0  1 0 0  0 1 0  0 0 1"
+              texcoord="0 0  1 0  0 1  1 1"/>
+      </asset>
+      <worldbody>
+        <geom type="hfield" hfield="hf" material="mat"/>
+        <geom type="mesh" mesh="tetra" material="mat"/>
+      </worldbody>
+    </mujoco>
+  """)
+  groups = group_geoms_by_visual_compat(model, [0, 1])
+  materials = [_pbr_material(merge_geoms(model, ids)) for ids in groups]
+  assert [mat.normalTexture is not None for mat in materials] == [False, True]
+
+
 def test_merge_geoms_hull(cubemap_model):
   mesh = merge_geoms_hull(cubemap_model, [0])
   assert isinstance(mesh, trimesh.Trimesh)
