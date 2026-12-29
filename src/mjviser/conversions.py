@@ -314,8 +314,8 @@ def create_primitive_mesh(mj_model: mujoco.MjModel, geom_id: int) -> trimesh.Tri
 # seen by a viewer looking at the face from outside the cube. Indexed by the
 # face order in _CUBEMAP_AXES. Matches MuJoCo's cube map convention.
 _CUBEMAP_FACE_BASIS: tuple[tuple[np.ndarray, np.ndarray], ...] = (
-  (np.array([0.0, -1.0, 0.0]), np.array([0.0, 0.0, 1.0])),  # +X
-  (np.array([0.0, 1.0, 0.0]), np.array([0.0, 0.0, 1.0])),  # -X
+  (np.array([0.0, 0.0, -1.0]), np.array([0.0, 1.0, 0.0])),  # +X
+  (np.array([0.0, 0.0, 1.0]), np.array([0.0, 1.0, 0.0])),  # -X
   (np.array([1.0, 0.0, 0.0]), np.array([0.0, 0.0, -1.0])),  # +Y
   (np.array([1.0, 0.0, 0.0]), np.array([0.0, 0.0, 1.0])),  # -Y
   (np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0])),  # +Z
@@ -341,9 +341,8 @@ def _extract_cubemap_atlas(mj_model: mujoco.MjModel, texid: int) -> Image.Image 
 
   atlas = Image.new(mode, (w, 6 * w))
   for i in range(6):
-    # MuJoCo stores rows bottom-up; flip to PIL top-down so the face
-    # image appears right-side-up in the atlas.
-    arr = np.flipud(data[i]).astype(np.uint8)
+    # A stored face's row 0 is its top, t = 0 in OpenGL's cube map, as in PIL.
+    arr = data[i].astype(np.uint8)
     if nc == 1:
       arr = arr.reshape(w, w)
     atlas.paste(Image.fromarray(arr, mode=mode), (0, i * w))
@@ -372,7 +371,7 @@ def _create_cubemap_box_mesh(
 
   sx, sy, sz = mj_model.geom_size[geom_id]
   centers = _CUBEMAP_AXES * np.array([sx, sx, sy, sy, sz, sz])[:, None]
-  half_extents = [(sy, sz), (sy, sz), (sx, sz), (sx, sz), (sx, sy), (sx, sy)]
+  half_extents = [(sz, sy), (sz, sy), (sx, sz), (sx, sz), (sx, sy), (sx, sy)]
 
   verts = np.zeros((24, 3), dtype=np.float64)
   uvs = np.zeros((24, 2), dtype=np.float64)

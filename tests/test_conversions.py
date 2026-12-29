@@ -211,6 +211,18 @@ _CUBE_FACE_AXES = (
 )
 
 
+# Where the columns and the rows of each stored cube face run on the box, as in
+# OpenGL's cube map, which MuJoCo draws cube textures with.
+_CUBE_FACE_COLUMNS_ROWS = (
+  ((0, 0, -1), (0, -1, 0)),
+  ((0, 0, 1), (0, -1, 0)),
+  ((1, 0, 0), (0, 0, 1)),
+  ((1, 0, 0), (0, 0, -1)),
+  ((1, 0, 0), (0, -1, 0)),
+  ((-1, 0, 0), (0, -1, 0)),
+)
+
+
 def test_cubemap_box_mesh_structure():
   # A box with a cube map material becomes a textured 6-quad mesh whose
   # triangles all wind outward (closed, positive-volume box).
@@ -269,6 +281,30 @@ def test_cubemap_box_face_order_and_placement():
     px = min(int(u * atlas.shape[1]), atlas.shape[1] - 1)
     py = min(int((1.0 - v) * atlas.shape[0]), atlas.shape[0] - 1)
     np.testing.assert_allclose(atlas[py, px], colors[fi], atol=2)
+
+
+def test_cubemap_box_face_orientation():
+  # Color each texel by its face, row and column, then check which texel the mesh
+  # shows at the spot where MuJoCo draws it.
+  model = mujoco.MjModel.from_xml_string(_CUBEMAP_BOX_XML)
+  w = int(model.tex_width[0])
+  adr = int(model.tex_adr[0])
+  texels = np.moveaxis(np.indices((6, w, w)), 0, -1)
+  model.tex_data[adr : adr + texels.size] = texels.ravel()
+
+  mesh = create_primitive_mesh(model, 0)
+  atlas = np.asarray(_pbr_material(mesh).baseColorTexture)
+  uv = _texture_visual(mesh).uv
+  spots = (2 * np.arange(w) + 1) / w - 1
+  for fi, (columns, rows) in enumerate(_CUBE_FACE_COLUMNS_ROWS):
+    quad = slice(fi * 4, fi * 4 + 4)
+    corners = mesh.vertices[quad] / model.geom_size[0]
+    on_face = np.stack([corners @ columns, corners @ rows, np.ones(4)], axis=1)
+    to_uv = np.linalg.lstsq(on_face, uv[quad], rcond=None)[0]
+    across, down = np.meshgrid(spots, spots)
+    u, v = np.moveaxis(np.stack([across, down, np.ones((w, w))], -1) @ to_uv, -1, 0)
+    shown = atlas[((1 - v) * 6 * w).astype(int), (u * w).astype(int)]
+    np.testing.assert_array_equal(shown, texels[fi])
 
 
 def test_box_without_cube_map_is_flat_colored():
