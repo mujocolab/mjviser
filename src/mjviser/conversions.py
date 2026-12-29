@@ -519,13 +519,25 @@ def group_geoms_by_visual_compat(
 ) -> list[list[int]]:
   """Partition geom IDs into groups that can be safely merged.
 
-  Geoms sharing the same texture ID are grouped together. All
-  untextured geoms form a single group.
+  Textured geoms must share their material, texture mapping path, and blend
+  mode. Merging incompatible materials can discard normal maps and alpha
+  modes during trimesh texture atlas packing. All untextured geoms form a
+  single group.
   """
-  groups: dict[int, list[int]] = {}
+  groups: dict[tuple[int, int, int, bool], list[int]] = {}
   for gid in geom_ids:
     tex_id = get_geom_texture_id(mj_model, gid)
-    groups.setdefault(tex_id, []).append(gid)
+    if tex_id < 0:
+      key = (-1, -1, -1, False)
+    else:
+      # A shared albedo is not enough: materials may have different normal
+      # maps or base colors, and primitives use different texture mappings.
+      geom_type = int(mj_model.geom_type[gid])
+      mat_id = int(mj_model.geom_matid[gid])
+      # Mesh geoms can request blending even when their material is shared.
+      geom_blend = bool(mj_model.geom_rgba[gid, 3] < 0.99)
+      key = (tex_id, mat_id, geom_type, geom_blend)
+    groups.setdefault(key, []).append(gid)
   return list(groups.values())
 
 
