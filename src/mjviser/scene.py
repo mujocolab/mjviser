@@ -921,10 +921,13 @@ class ViserMujocoScene:
       data = self.mj_data
       mujoco.mj_forward(self.mj_model, data)
     pos = data.cam_xpos[idx].copy()
-    look_at = pos - data.cam_xmat[idx].reshape(3, 3)[:, 2]
+    rotation = data.cam_xmat[idx].reshape(3, 3)
+    look_at = pos - rotation[:, 2]
+    up = rotation[:, 1].copy()
     for client in self.server.get_clients().values():
       client.camera.position = pos
       client.camera.look_at = look_at
+      client.camera.up_direction = up
 
   def _toggle_vis_flag(self, flag_idx: int) -> None:
     """Toggle a visualization flag and sync the corresponding checkbox."""
