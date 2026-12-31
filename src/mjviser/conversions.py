@@ -680,7 +680,13 @@ def rotation_matrix_from_vectors(
   if np.allclose(from_vec, to_vec):
     return np.eye(3)
   if np.allclose(from_vec, -to_vec):
-    return np.array([[-1, 0, 0], [0, 1, 0], [0, 0, -1]])
+    # A half turn maps from_vec to its negative only if the rotation axis
+    # is perpendicular to from_vec. Choose the least aligned coordinate axis
+    # to keep the cross product well conditioned.
+    basis = np.eye(3)[np.argmin(np.abs(from_vec))]
+    axis = np.cross(from_vec, basis)
+    axis /= np.linalg.norm(axis)
+    return 2.0 * np.outer(axis, axis) - np.eye(3)
 
   v = np.cross(from_vec, to_vec)
   s = np.linalg.norm(v)
