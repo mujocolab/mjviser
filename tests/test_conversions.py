@@ -374,12 +374,16 @@ def test_rotation_matrix_identity():
   np.testing.assert_allclose(R, np.eye(3), atol=1e-10)
 
 
-def test_rotation_matrix_opposite():
-  v1 = np.array([1.0, 0.0, 0.0])
-  v2 = np.array([-1.0, 0.0, 0.0])
-  R = rotation_matrix_from_vectors(v1, v2)
-  result = R @ v1
-  np.testing.assert_allclose(result, v2, atol=1e-10)
+@pytest.mark.parametrize(
+  "direction",
+  [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 2.0, 3.0]],
+)
+def test_rotation_matrix_opposite(direction):
+  unit = np.array(direction) / np.linalg.norm(direction)
+  R = rotation_matrix_from_vectors(unit * 2.0, -unit * 3.0)
+  np.testing.assert_allclose(R @ unit, -unit, atol=1e-10)
+  np.testing.assert_allclose(R.T @ R, np.eye(3), atol=1e-10)
+  np.testing.assert_allclose(np.linalg.det(R), 1.0, atol=1e-10)
 
 
 def test_rotation_matrix_arbitrary():
